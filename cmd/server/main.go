@@ -202,6 +202,7 @@ func main() {
 	fmt.Println(" -> POST http://localhost:8080/convert               (Universal File Converter)")
 	fmt.Println("     - Native:    txt ↔ csv ↔ json, image ↔ image")
 	fmt.Println("     - LibreOffice: docx, pptx, rtf, odt, ods, odp, html → pdf")
+	fmt.Println("     - LibreOffice: xlsx, xls, ods → pdf / csv / txt (spreadsheet exporters)")
 	fmt.Println("     - LibreOffice: docx → txt/json, pdf → docx")
 	fmt.Println("     - Lossless:  jpg, png, webp, tiff, bmp → pdf")
 	fmt.Println(" -> POST http://localhost:8080/convert-pdf-size      (PDF Compress / Expand)")

@@ -267,8 +267,17 @@ var officeOutputFilters = map[string]map[string]string{
 		"odp":  "Impress MS PowerPoint 2007 XML",
 	},
 	"txt": {
-		"txt": "Text (encoded):UTF8",
-		"csv": "Text - txt - csv (StarCalc)",
+		"txt":  "Text (encoded):UTF8",
+		"csv":  "Text - txt - csv (StarCalc)",
+		// xlsx → txt must use the Calc text exporter, not the Writer
+		// exporter. Without this entry, resolveOfficeFilter falls back
+		// to the empty string, and LibreOffice is left to auto-detect
+		// which text filter to use for an XLSX input. That behaviour
+		// has shifted between LO 6.x / 7.x / 24.x, and may produce a
+		// Writer-style layout (one paragraph per row, no field
+		// separators) instead of the expected tab-delimited output
+		// from the Calc filter. Explicit is safer than implicit here.
+		"xlsx": "Text - txt - csv (StarCalc)",
 	},
 	"html": {
 		"html": "HTML (StarWriter)",

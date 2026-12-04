@@ -348,3 +348,102 @@ func TestRegistry_NoEmptyStrings(t *testing.T) {
 		}
 	}
 }
+// ============================================================
+// XLSX registration coverage
+//
+// These tests pin the four outbound XLSX formatters in place.
+// Without them, a future refactor of document.go could silently
+// deregister the XLSX edges — the format would simply vanish from
+// /formats with no test failing. See internal/formatters/document.go
+// (init) for the registration site.
+// ============================================================
+
+func TestXLSX_RegisteredAsSource(t *testing.T) {
+	// The format must appear in /formats's `sources` map. This
+	// requires BOTH that formatMeta["xlsx"] exists (it does) AND
+	// that at least one Formatter has From == "xlsx".
+	srcs := Sources()
+	info, ok := srcs["xlsx"]
+	if !ok {
+		t.Fatalf("xlsx not present in Sources() — did the formatters in document.go stop registering?")
+	}
+	if info.MIME == "" {
+		t.Errorf("xlsx has empty MIME in Sources()")
+	}
+	if info.Ext != ".xlsx" {
+		t.Errorf("expected xlsx ext '.xlsx', got %q", info.Ext)
+	}
+	if info.Category != CategorySpreadsheet {
+		t.Errorf("expected xlsx category %q, got %q", CategorySpreadsheet, info.Category)
+	}
+}
+
+func TestXLSX_DetailListsFourTargets(t *testing.T) {
+	detail, ok := Detail("xlsx")
+	if !ok {
+		t.Fatalf("Detail(xlsx) returned ok=false — xlsx is not a known format")
+	}
+
+	want := []string{"csv", "json", "pdf", "txt"}
+	if len(detail.CanConvertTo) != len(want) {
+		t.Fatalf("expected xlsx to have %d targets, got %d: %v",
+			len(want), len(detail.CanConvertTo), detail.CanConvertTo)
+	}
+	for _, target := range want {
+		found := false
+		for _, actual := range detail.CanConvertTo {
+			if actual == target {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("xlsx → %s is not reachable (CanConvertTo = %v)", target, detail.CanConvertTo)
+		}
+	}
+
+	// CanConvertTo must be sorted (Detail guarantees this).
+	if !sort.StringsAreSorted(detail.CanConvertTo) {
+		t.Errorf("CanConvertTo not sorted: %v", detail.CanConvertTo)
+	}
+}
+
+func TestXLSX_LookupSucceedsForEveryTarget(t *testing.T) {
+	// Direct Lookup assertions — a stronger guarantee than walking
+	// Detail, because it proves the closure is wired, not just that
+	// the pair appears in the summary list.
+	for _, to := range []string{"csv", "json", "pdf", "txt"} {
+		f, ok := Lookup("xlsx", to)
+		if !ok {
+			t.Errorf("Lookup(xlsx, %s) returned ok=false", to)
+			continue
+		}
+		if f.Convert == nil {
+			t.Errorf("xlsx → %s has nil Convert", to)
+		}
+		if f.Category != CategorySpreadsheet {
+			t.Errorf("xlsx → %s has category %q, want %q", to, f.Category, CategorySpreadsheet)
+		}
+		if f.OutputMIME == "" {
+			t.Errorf("xlsx → %s has empty OutputMIME", to)
+		}
+		if f.OutputExt == "" {
+			t.Errorf("xlsx → %s has empty OutputExt", to)
+		}
+	}
+}
+
+func TestXLSX_NotRegisteredAsTarget(t *testing.T) {
+	// Scope A: xlsx is source-only. If a future change registers an
+	// inbound edge (csv→xlsx, json→xlsx, …) this test will fail and
+	// remind the author to update the /formats docs, the frontend
+	// dropdown, and the persona tests. When Scope B is intentionally
+	// adopted, delete this test (or invert it) rather than silently
+	// letting the extra edges creep in.
+	for _, from := range []string{"csv", "json", "txt", "pdf", "docx"} {
+		if f, ok := Lookup(from, "xlsx"); ok {
+			t.Errorf("unexpected inbound edge %s → xlsx is registered (output_ext=%q); scope A only allows outbound",
+				from, f.OutputExt)
+		}
+	}
+}

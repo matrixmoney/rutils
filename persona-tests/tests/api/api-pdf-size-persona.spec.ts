@@ -13,7 +13,7 @@ test.describe('Backend API PDF Size-Work Persona', () => {
   // ---------------------------------------------------------------
   // Helper: load the dummy PDF fixture
   // ---------------------------------------------------------------
-  const pdfPath = path.resolve(__dirname, '../../test-files/dummy.pdf');
+  const pdfPath = path.resolve(__dirname, '../test-files/dummy.pdf');
   const originalBuffer = fs.readFileSync(pdfPath);
 
   // ---------------------------------------------------------------
