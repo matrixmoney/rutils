@@ -178,7 +178,21 @@ build_and_promote() {
             fi
             prompt "Enter Container Port(s) (e.g. 3000,8080 for UI & API)" APP_PORT "3000,8080"
             local target_tag="${IMAGE_NAME}:latest"
-            
+
+            if [[ -f "${dir}/go.mod" ]]; then
+                if [[ ! -d "${dir}/vendor" ]] || [[ "${dir}/go.mod" -nt "${dir}/vendor/modules.txt" ]]; then
+                    if command -v go >/dev/null 2>&1; then
+                        log_info "Bundling Go dependencies into vendor/ (required for private modules in Docker)..."
+                        if ! (cd "${dir}" && GOPRIVATE="${GOPRIVATE:-github.com/matrixmoney/*}" go mod vendor); then
+                            die "Failed to run 'go mod vendor'. Ensure Git/SSH access to private repositories is configured."
+                        fi
+                        log_success "Go dependencies vendored successfully."
+                    elif [[ ! -d "${dir}/vendor" ]]; then
+                        log_warn "'go' is not installed locally and 'vendor/' is missing. Docker build may fail if private Go modules are required."
+                    fi
+                fi
+            fi
+
             log_info "Building image '${target_tag}' from directory '${dir}'..."
             if ! docker build -t "${target_tag}" "${dir}"; then
                 die "Docker build failed for ${dir}"

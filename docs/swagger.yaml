@@ -814,32 +814,107 @@ definitions:
           $ref: '#/definitions/formatters.FormatInfo'
         type: object
     type: object
-  nifty.CompaniesResponse:
+  tasks.CreateTaskRequest:
     properties:
-      companies:
-        items:
-          $ref: '#/definitions/nifty.Company'
-        type: array
-      count:
-        type: integer
-      error:
+      due_date:
+        example: "2026-11-05"
         type: string
-      success:
+      reminder_enabled:
+        description: ── Reminder fields (new, all optional) ─────────────────────
         type: boolean
-      updated_at:
+      reminder_start_date:
+        type: string
+      reminder_time:
+        type: string
+      reminder_timezone:
+        type: string
+      send_email:
+        type: boolean
+      text:
+        example: Call the dentist
         type: string
     type: object
-  nifty.Company:
+  tasks.MessageResponse:
     properties:
-      company_name:
+      email_sent:
+        example: true
+        type: boolean
+      message:
+        example: Task deleted successfully
         type: string
-      industry:
+      success:
+        example: true
+        type: boolean
+    type: object
+  tasks.Task:
+    properties:
+      created_at:
         type: string
-      isin:
+      due_date:
+        description: YYYY-MM-DD
         type: string
-      series:
+      id:
         type: string
-      symbol:
+      last_reminder_sent_at:
+        type: string
+      reminder_enabled:
+        description: ── Reminder fields (new) ────────────────────────────────────
+        type: boolean
+      reminder_start_date:
+        description: YYYY-MM-DD
+        type: string
+      reminder_time:
+        description: '"HH:MM" 24-hour'
+        type: string
+      reminder_timezone:
+        description: IANA tz name
+        type: string
+      text:
+        type: string
+      updated_at:
+        type: string
+      user_id:
+        type: string
+    type: object
+  tasks.TaskResponse:
+    properties:
+      email_sent:
+        example: true
+        type: boolean
+      success:
+        example: true
+        type: boolean
+      task:
+        $ref: '#/definitions/tasks.Task'
+    type: object
+  tasks.TasksListResponse:
+    properties:
+      success:
+        example: true
+        type: boolean
+      tasks:
+        items:
+          $ref: '#/definitions/tasks.Task'
+        type: array
+    type: object
+  tasks.UpdateTaskRequest:
+    properties:
+      due_date:
+        example: "2026-11-12"
+        type: string
+      reminder_enabled:
+        description: ── Reminder fields (new, all optional) ─────────────────────
+        type: boolean
+      reminder_start_date:
+        type: string
+      reminder_time:
+        type: string
+      reminder_timezone:
+        type: string
+      send_email:
+        type: boolean
+      text:
+        example: Call the dentist (rescheduled)
         type: string
     type: object
 host: localhost:8080
@@ -1633,6 +1708,10 @@ paths:
           description: Method Not Allowed
           schema:
             type: string
+        "504":
+          description: Gateway Timeout — conversion exceeded its time budget
+          schema:
+            type: string
       summary: Universal File Converter
   /convert-measurement:
     post:
@@ -1883,19 +1962,19 @@ paths:
       summary: Describe a single format
       tags:
       - Format Registry
-  /nifty50/companies:
+  /tasks:
     get:
-      consumes:
-      - application/json
-      description: Returns the latest official 50 NIFTY 50 constituent companies.
-        Requires JWT Authentication.
+      description: Returns every task OWNED BY THE AUTHENTICATED USER, newest first.
+        Requires Bearer JWT. Tasks belonging to other users are never returned. Each
+        task carries its own reminder schedule (reminder_enabled, reminder_start_date,
+        reminder_time, reminder_timezone, last_reminder_sent_at).
       produces:
       - application/json
       responses:
         "200":
-          description: OK
+          description: List of tasks
           schema:
-            $ref: '#/definitions/nifty.CompaniesResponse'
+            $ref: '#/definitions/tasks.TasksListResponse'
         "401":
           description: Unauthorized
           schema:
@@ -1903,20 +1982,172 @@ paths:
               type: string
             type: object
         "500":
-          description: Internal Server Error
+          description: Internal server error
           schema:
-            additionalProperties: true
-            type: object
-        "503":
-          description: NIFTY 50 data is currently unavailable
-          schema:
-            additionalProperties: true
+            additionalProperties:
+              type: string
             type: object
       security:
       - BearerAuth: []
-      summary: Get NIFTY 50 Constituent Companies
+      summary: List all tasks
       tags:
-      - markets
+      - Tasks
+    post:
+      consumes:
+      - application/json
+      description: 'Creates a new task owned by the authenticated user. The owner
+        is derived from the JWT — the client cannot set it. On success, a confirmation
+        email is dispatched to the user''s email address when `send_email` is true
+        (default when omitted). EmailSent reflects whether the dispatch succeeded.
+        The task is saved regardless of email outcome. Each task also carries an independent
+        reminder schedule (see `CreateTaskRequest`): the scheduler will email the
+        task daily from `reminder_start_date` at `reminder_time` (in `reminder_timezone`)
+        until the task is deleted.'
+      parameters:
+      - description: Create Task Request
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/tasks.CreateTaskRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Task created
+          schema:
+            $ref: '#/definitions/tasks.TaskResponse'
+        "400":
+          description: Validation error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal server error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Create a task
+      tags:
+      - Tasks
+  /tasks/{id}:
+    delete:
+      description: Deletes a task OWNED BY THE AUTHENTICATED USER. Returns 404 for
+        tasks owned by other users (indistinguishable from "not found" — no information
+        leak). Requires Bearer JWT. A "deleted" email is dispatched by default (pass
+        ?send_email=false to suppress it). `email_sent` reflects whether the dispatch
+        succeeded. The task is deleted regardless of email outcome. Deleting the task
+        is the only way to stop its daily reminder emails — there is no due-date or
+        end-date stop in the reminder model.
+      parameters:
+      - description: Task ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 'Set to ''false'' to suppress the deletion notification email
+          (default: true)'
+        in: query
+        name: send_email
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Task deleted
+          schema:
+            $ref: '#/definitions/tasks.MessageResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Task not found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal server error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Delete a task
+      tags:
+      - Tasks
+    put:
+      consumes:
+      - application/json
+      description: 'Updates the text and due date of a task OWNED BY THE AUTHENTICATED
+        USER. Returns 404 for tasks owned by other users (indistinguishable from "not
+        found" — no information leak). Requires Bearer JWT. When `send_email` is true,
+        an "updated" email is dispatched showing the before/after diff. `email_sent`
+        reflects whether the dispatch succeeded. The task is saved regardless of email
+        outcome. Reminder fields are tri-state: omitted → keep current value; sent
+        as "" → reset to default; sent with a value → replace.'
+      parameters:
+      - description: Task ID (e.g. tsk_ab12cd34)
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Update Task Request
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/tasks.UpdateTaskRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Task updated
+          schema:
+            $ref: '#/definitions/tasks.TaskResponse'
+        "400":
+          description: Validation error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Task not found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal server error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Update a task
+      tags:
+      - Tasks
 securityDefinitions:
   BearerAuth:
     description: Type "Bearer" followed by a space and JWT token.

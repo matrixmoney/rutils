@@ -2,18 +2,23 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	_ "file-converter/docs" // Import swagger docs
 	"file-converter/internal/api"
 	"file-converter/internal/auth"
-	"file-converter/internal/chart"
 	"file-converter/internal/converter" // NEW: for CheckExtractDependencies()
 	_ "file-converter/internal/formatters"
-	"file-converter/internal/nifty"
-
+    _ "file-converter/internal/format"
+	"file-converter/internal/scheduler" // NEW: rlib-scheduler adapter
+	"file-converter/internal/tasks"
 	httpSwagger "github.com/swaggo/http-swagger"
 )
 
@@ -58,7 +63,6 @@ func main() {
 			missing,
 		)
 	}
-	
 
 	// API Server
 	apiMux := http.NewServeMux()
@@ -89,14 +93,31 @@ func main() {
 	apiMux.HandleFunc("/calculate-compound-interest", api.HandleCompoundInterestCalculate)
 	apiMux.HandleFunc("/calculate-scientific", api.HandleScientificCalculate)
 	apiMux.HandleFunc("/formats", api.HandleListFormats)
+	apiMux.HandleFunc("/format", api.HandleFormat)
 	apiMux.HandleFunc("/formats/", api.HandleFormatDetail)
+
 	// ============================================================
 	// Authentication Service & Endpoints
 	// ============================================================
 	cfg, err := auth.LoadConfig("config.json")
-	if err != nil {
-		log.Printf("[WARN] Failed to load config.json, using defaults: %v", err)
-		cfg = auth.DefaultConfig()
+	switch {
+	case errors.Is(err, auth.ErrConfigNotFound):
+		// The config file was not found on ANY search path. The
+		// returned cfg is DefaultConfig() (SMTP disabled), so the
+		// rest of the server still boots — but we make it LOUD
+		// because "no email is being sent" is a silent-only failure
+		// otherwise.
+		log.Printf("=========================================================")
+		log.Printf("[AUTH-WARN] config.json was not found on any search path.")
+		log.Printf("[AUTH-WARN] SMTP is DISABLED. Emails (temporary passwords,")
+		log.Printf("[AUTH-WARN] task notifications) will be LOGGED TO STDOUT only.")
+		log.Printf("[AUTH-WARN] To fix: create config.json in the project root")
+		log.Printf("[AUTH-WARN] with 'smtp_email' and 'smtp_app_password' set.")
+		log.Printf("=========================================================")
+	case err != nil:
+		// The file was found but is malformed JSON, or has some other
+		// parse error. That's a real bug in the config — abort loudly.
+		log.Fatalf("[AUTH-FATAL] config.json is malformed: %v", err)
 	}
 
 	userStore, err := auth.NewStore(cfg.GetUsersFilePath())
@@ -121,27 +142,46 @@ func main() {
 	apiMux.HandleFunc("/auth/reset-password", api.RequireAuth(cfg, authHandler.ResetPassword))
 	apiMux.HandleFunc("/auth/change-password", api.RequireAuth(cfg, authHandler.ChangePassword))
 	apiMux.HandleFunc("/auth/me", api.RequireAuth(cfg, authHandler.Me))
-	// ⬅️ NEW: Borrower-centric Loan Tenure Calculator
 
-	// ⬅️ NEW: NIFTY 50 Market Data Service & Endpoint (Authenticated)
-	niftyStorage := nifty.NewFileStorage("data/nifty50.json")
-	niftyClient := nifty.NewNSEClient()
-	niftyService := nifty.NewService(niftyStorage, niftyClient)
-	niftyHandler := api.NewNiftyHandler(niftyService)
+	// ⬅️ NEW: Tasks (phone-notes style) Service & Endpoints (Authenticated)
+	tasksStore, err := tasks.NewStore(cfg.GetDataDir() + "/tasks.json")
+	if err != nil {
+		log.Fatalf("Failed to initialize tasks store: %v", err)
+	}
+	// Ownership migration notice: any task without a user_id predates
+	// the user-scoping feature and will not appear in any user's list.
+	// Log a single line so operators are not surprised.
+	if orphans, oerr := tasksStore.CountOrphans(); oerr == nil && orphans > 0 {
+		log.Printf("[tasks] %d legacy task(s) with no owner detected; they will not appear in any user's list", orphans)
+	}
+	tasksService := tasks.NewService(tasksStore)
+	tasksHandler := api.NewTasksHandler(tasksService, emailSender) // ⬅️ NEW: pass the sender
 
-	// Infuse in-process daily cron scheduler (10:00 AM IST with catch-up on boot)
-	niftyService.StartScheduler(context.Background())
+	apiMux.HandleFunc("/tasks", api.RequireAuth(cfg, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			tasksHandler.List(w, r)
+		case http.MethodPost:
+			tasksHandler.Create(w, r)
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			_, _ = w.Write([]byte(`{"error":"Method not allowed"}`))
+		}
+	}))
 
-	apiMux.HandleFunc("/nifty50/companies", api.RequireAuth(cfg, niftyHandler.GetCompanies))
-
-	// ⬅️ NEW: Technical Chart Service & Endpoints (Authenticated)
-	chartService := chart.NewService("data/nse/data", niftyStorage)
-	chartHandler := api.NewChartHandler(chartService)
-
-	apiMux.HandleFunc("/market/chart/companies", chartHandler.GetCompanies)
-	apiMux.HandleFunc("/market/chart/data", chartHandler.GetChartData)
-	apiMux.HandleFunc("/api/market/chart/companies", chartHandler.GetCompanies)
-	apiMux.HandleFunc("/api/market/chart/data", chartHandler.GetChartData)
+	apiMux.HandleFunc("/tasks/", api.RequireAuth(cfg, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPut:
+			tasksHandler.Update(w, r)
+		case http.MethodDelete:
+			tasksHandler.Delete(w, r)
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			_, _ = w.Write([]byte(`{"error":"Method not allowed"}`))
+		}
+	}))
 
 	// ── Repair engine ─────────────────────────────────────────
 	apiMux.HandleFunc("/repair", api.HandleRepair)
@@ -162,6 +202,7 @@ func main() {
 	fmt.Println(" -> POST http://localhost:8080/convert               (Universal File Converter)")
 	fmt.Println("     - Native:    txt ↔ csv ↔ json, image ↔ image")
 	fmt.Println("     - LibreOffice: docx, pptx, rtf, odt, ods, odp, html → pdf")
+	fmt.Println("     - LibreOffice: xlsx, xls, ods → pdf / csv / txt (spreadsheet exporters)")
 	fmt.Println("     - LibreOffice: docx → txt/json, pdf → docx")
 	fmt.Println("     - Lossless:  jpg, png, webp, tiff, bmp → pdf")
 	fmt.Println(" -> POST http://localhost:8080/convert-pdf-size      (PDF Compress / Expand)")
@@ -196,10 +237,11 @@ func main() {
 	fmt.Println(" -> POST http://localhost:8080/auth/reset-password   (Forced Password Reset)")
 	fmt.Println(" -> POST http://localhost:8080/auth/change-password  (Change Password)")
 	fmt.Println(" -> GET  http://localhost:8080/auth/me               (Current User Profile)")
-	fmt.Println("Markets (Authenticated):")
-	fmt.Println(" -> GET  http://localhost:8080/nifty50/companies      (NIFTY 50 Constituents)")
-	fmt.Println(" -> GET  http://localhost:8080/market/chart/companies (Technical Chart Companies)")
-	fmt.Println(" -> GET  http://localhost:8080/market/chart/data      (Technical Chart OHLCV & Indicators)")
+	fmt.Println("Tasks (Authenticated):")
+	fmt.Println(" -> GET    http://localhost:8080/tasks                   (List Tasks)")
+	fmt.Println(" -> POST   http://localhost:8080/tasks                   (Create Task)")
+	fmt.Println(" -> PUT    http://localhost:8080/tasks/{id}              (Update Task)")
+	fmt.Println(" -> DELETE http://localhost:8080/tasks/{id}              (Delete Task)")
 	fmt.Println("Documentation:")
 	fmt.Println(" -> GET  http://localhost:8080/swagger/doc.json       (Swagger JSON)")
 	fmt.Println(" -> GET  http://localhost:8080/swagger/               (Swagger UI)")
@@ -207,20 +249,73 @@ func main() {
 	fmt.Println("Frontend UI:")
 	fmt.Println(" -> GET  http://localhost:3000/")
 	fmt.Println("==================================================")
+
+	// ------------------------------------------------------------------
+	// Root context — cancelled on SIGINT / SIGTERM so background workers
+	// can shut down gracefully before the process exits.
+	// ------------------------------------------------------------------
+	rootCtx, rootCancel := context.WithCancel(context.Background())
+	defer rootCancel()
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		sig := <-sigCh
+		log.Printf("[shutdown] received %v; cancelling root context", sig)
+		rootCancel()
+	}()
+
+	// ------------------------------------------------------------------
 	// Start API server in background
+	// ------------------------------------------------------------------
 	go func() {
 		if err := http.ListenAndServe(":8080", api.EnableCORS(apiMux)); err != nil {
-			log.Fatalf("API Server failed to start: %v", err)
+			log.Printf("API server stopped: %v", err)
 		}
 	}()
 
-	// Start UI server in a goroutine – it’s optional and should not crash the whole process
+	// ------------------------------------------------------------------
+	// Start UI server in background (non-fatal if it fails)
+	// ------------------------------------------------------------------
 	go func() {
 		if err := http.ListenAndServe(":3000", uiMux); err != nil {
-			log.Printf("UI Server failed to start (non‑fatal): %v", err)
+			log.Printf("UI server stopped (non-fatal): %v", err)
 		}
 	}()
 
-	// Block forever so the program stays alive after both goroutines start
-	select {}
+	// ------------------------------------------------------------------
+	// Start the scheduler in the background. It blocks until rootCtx is
+	// cancelled, at which point it gracefully stops its jobs.
+	//
+	// Deps carries the stores and services each job needs. All three
+	// values were constructed earlier in main() and are safe to share
+	// across goroutines (each store is internally mutex-protected).
+	// ------------------------------------------------------------------
+	schedulerErrCh := make(chan error, 1)
+	go func() {
+		schedulerErrCh <- scheduler.Start(rootCtx, scheduler.Deps{
+			Users:       userStore,
+			Tasks:       tasksService,
+			EmailSender: emailSender,
+		})
+	}()
+
+	// ------------------------------------------------------------------
+	// Block until shutdown is requested.
+	// ------------------------------------------------------------------
+	<-rootCtx.Done()
+	log.Println("[shutdown] root context cancelled; waiting for scheduler to finish")
+
+	select {
+	case err := <-schedulerErrCh:
+		if err != nil {
+			log.Printf("[shutdown] scheduler exited with error: %v", err)
+		} else {
+			log.Println("[shutdown] scheduler stopped cleanly")
+		}
+	case <-time.After(35 * time.Second):
+		log.Println("[shutdown] scheduler did not stop within 35s; forcing exit")
+	}
+
+	log.Println("[shutdown] bye")
 }

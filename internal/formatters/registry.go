@@ -102,7 +102,7 @@ var formatMeta = map[string]FormatInfo{
 	"pdf":  {Type: "pdf", MIME: "application/pdf", Ext: ".pdf", Category: CategoryDocument},
 	"docx": {Type: "docx", MIME: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", Ext: ".docx", Category: CategoryDocument},
 	"pptx": {Type: "pptx", MIME: "application/vnd.openxmlformats-officedocument.presentationml.presentation", Ext: ".pptx", Category: CategoryDocument},
-	"xlsx": {Type: "xlsx", MIME: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", Ext: ".xlsx", Category: CategoryDocument},
+	"xlsx": {Type: "xlsx", MIME: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", Ext: ".xlsx", Category: CategorySpreadsheet},
 
 	// ---- Legacy / OpenDocument office formats ----
 	"rtf": {Type: "rtf", MIME: "application/rtf", Ext: ".rtf", Category: CategoryDocument},

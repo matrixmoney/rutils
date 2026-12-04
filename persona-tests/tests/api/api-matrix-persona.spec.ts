@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 const API_URL = 'http://localhost:8080';
-const FORMATS = ['csv', 'json', 'txt', 'docx', 'pdf', 'jpg', 'png', 'webp', 'tiff', 'bmp'];
+const FORMATS = ['csv', 'json', 'txt', 'docx', 'pdf', 'jpg', 'png', 'webp', 'tiff', 'bmp', 'xlsx'];
 
 // Mime types mapping
 const MIME_TYPES: Record<string, string> = {
@@ -17,6 +17,7 @@ const MIME_TYPES: Record<string, string> = {
   'webp': 'image/webp',
   'tiff': 'image/tiff',
   'bmp': 'image/bmp',
+  'xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 };
 
 test.describe('Backend API Full Conversion Matrix Persona', () => {

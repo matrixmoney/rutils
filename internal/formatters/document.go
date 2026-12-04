@@ -359,4 +359,79 @@ func init() {
 			return converter.ConvertHTMLtoDOCXCtx(ctx, in, out)
 		},
 	})
+		// ======================================================================
+	// XLSX (Excel Workbook) → PDF / CSV / TXT / JSON
+	// ======================================================================
+	//
+	// New capability. Excel workbooks are one of the most common business
+	// documents, and the LibreOffice bridge already supports reading them
+	// via its Calc import filter. Each of these four pairs delegates to a
+	// ConvertXLSXto*Ctx wrapper in internal/converter/converter.go, which
+	// forwards the request context into OfficeConvert — so a client
+	// disconnect or timeout kills the soffice subprocess.
+	//
+	// The registry metadata (formatMeta["xlsx"] in registry.go) was
+	// already present from an earlier revision; it was dead metadata
+	// because no formatter referenced it. Registering these four edges
+	// activates it: Sources() will now emit "xlsx", and /formats/xlsx
+	// will report ["csv", "json", "pdf", "txt"] as reachable targets.
+	//
+	// ----------------------------------------------------------------------
+	// Design note — why CSV/TXT/JSON are NOT routed through LibreOffice's
+	// intermediate CSV step for PDF:
+	//
+	// The ConvertXLSXtoCSV, ConvertXLSXtoTXT, and ConvertXLSXtoJSON
+	// functions each invoke soffice exactly once (Calc → CSV / Text /
+	// JSON-via-CSV). The ConvertXLSXtoPDF function invokes soffice
+	// exactly once (Calc → PDF, preserving formatting, charts, and
+	// multi-sheet layout). No pair chains LibreOffice into itself.
+	//
+	// Category: CategorySpreadsheet (not CategoryDocument) so the
+	// frontend can group XLSX under a "Spreadsheet" heading without
+	// special-casing the format name.
+	// ----------------------------------------------------------------------
+
+	Register(Formatter{
+		From:       "xlsx",
+		To:         "pdf",
+		OutputMIME: "application/pdf",
+		OutputExt:  ".pdf",
+		Category:   CategorySpreadsheet,
+		Convert: func(ctx context.Context, in io.Reader, out io.Writer) error {
+			return converter.ConvertXLSXtoPDFCtx(ctx, in, out)
+		},
+	})
+
+	Register(Formatter{
+		From:       "xlsx",
+		To:         "csv",
+		OutputMIME: "text/csv; charset=utf-8",
+		OutputExt:  ".csv",
+		Category:   CategorySpreadsheet,
+		Convert: func(ctx context.Context, in io.Reader, out io.Writer) error {
+			return converter.ConvertXLSXtoCSVCtx(ctx, in, out)
+		},
+	})
+
+	Register(Formatter{
+		From:       "xlsx",
+		To:         "txt",
+		OutputMIME: "text/plain; charset=utf-8",
+		OutputExt:  ".txt",
+		Category:   CategorySpreadsheet,
+		Convert: func(ctx context.Context, in io.Reader, out io.Writer) error {
+			return converter.ConvertXLSXtoTXTCtx(ctx, in, out)
+		},
+	})
+
+	Register(Formatter{
+		From:       "xlsx",
+		To:         "json",
+		OutputMIME: "application/json",
+		OutputExt:  ".json",
+		Category:   CategorySpreadsheet,
+		Convert: func(ctx context.Context, in io.Reader, out io.Writer) error {
+			return converter.ConvertXLSXtoJSONCtx(ctx, in, out)
+		},
+	})
 }
