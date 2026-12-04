@@ -60,6 +60,7 @@ step_vps_credentials() {
     echo -e "\n--- VPS Connection Details ---"
     prompt "VPS IP address or Hostname" VPS_IP "148.230.66.115"
     prompt "SSH Username" VPS_USER "sysInfra"
+    prompt "SSH Port" VPS_PORT "22"
     local default_key=""
     if [[ -f "$HOME/.ssh/laxmi/id_rsa_laxmi_sysinfra" ]]; then
         default_key="$HOME/.ssh/laxmi/id_rsa_laxmi_sysinfra"
@@ -72,7 +73,7 @@ step_vps_credentials() {
     [[ -z "$VPS_KEY" ]] && VPS_KEY="$default_key"
     prompt_password "SSH Password (leave blank if using SSH keys)" VPS_PASS
     
-    log_info "Verifying SSH connection to VPS ($VPS_USER@$VPS_IP)..."
+    log_info "Verifying SSH connection to VPS ($VPS_USER@$VPS_IP:$VPS_PORT)..."
     if ! run_remote "echo 'Connection successful'"; then
         die "Failed to connect to VPS via SSH. Check IP, user, password, or key path."
     fi
@@ -94,7 +95,7 @@ step_vps_credentials() {
 # --- Remote Execution Helper ---
 run_remote() {
     local cmd="$1"
-    local ssh_cmd="ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10"
+    local ssh_cmd="ssh -p $VPS_PORT -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10"
     if [[ -n "$VPS_KEY" && -f "$VPS_KEY" ]]; then
         ssh_cmd="$ssh_cmd -i $VPS_KEY"
     fi
@@ -109,7 +110,7 @@ run_remote() {
 scp_to_remote() {
     local local_file="$1"
     local remote_path="$2"
-    local scp_cmd="scp -r -o StrictHostKeyChecking=accept-new"
+    local scp_cmd="scp -P $VPS_PORT -r -o StrictHostKeyChecking=accept-new"
     if [[ -n "$VPS_KEY" && -f "$VPS_KEY" ]]; then
         scp_cmd="$scp_cmd -i $VPS_KEY"
     fi
@@ -125,7 +126,7 @@ stream_image_to_vps() {
     local target_tag="$1"
     log_info "Streaming ${target_tag} to VPS..."
     
-    local ssh_cmd="ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15"
+    local ssh_cmd="ssh -p $VPS_PORT -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15"
     if [[ -n "$VPS_KEY" && -f "$VPS_KEY" ]]; then
         ssh_cmd="$ssh_cmd -i $VPS_KEY"
     fi
@@ -258,7 +259,7 @@ build_and_promote() {
             if [[ -d "./data/nse" ]]; then
                 if ! run_remote "test -d ${vps_data_dir}/nse"; then
                     log_info "Seeding NSE Technical Chart dataset to ${vps_data_dir}/nse..."
-                    local ssh_sync_cmd="ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15"
+                    local ssh_sync_cmd="ssh -p $VPS_PORT -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15"
                     if [[ -n "$VPS_KEY" && -f "$VPS_KEY" ]]; then
                         ssh_sync_cmd="$ssh_sync_cmd -i $VPS_KEY"
                     fi
